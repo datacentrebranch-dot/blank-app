@@ -111,7 +111,7 @@ DB_FILE = "welfare_system.db"
 def get_connection():
     return sqlite3.connect(DB_FILE)
 
-# 3. Database Initialization Function with Updated Excel Ledger Seeding
+# 3. Database Initialization Function with Audited Excel Data Seeding
 def init_db():
     conn = get_connection()
     c = conn.cursor()
@@ -153,7 +153,8 @@ def init_db():
             ("admin", "admin123", "System Administrator", "Admin", "Active")
         )
 
-    # Master Excel Ledger Data: (Belt No, Name, Dec, Jan, Feb, Mar, Apr, May, Jun, Jul, Aug)
+    # Master Excel Ledger Data (170 Wardens verified from ddddddddd_3.xlsx):
+    # (Belt No, Name, Dec, Jan, Feb, Mar, Apr, May, Jun, Jul, Aug)
     raw_ledger_data = [
         ('2751', 'Fazal Ur Rehman', 1000, 1000, 1000, 1000, 0, 2000, 0, 2000, 1000),
         ('2758', 'Aas Muhammad', 1000, 1000, 0, 2000, 1000, 1000, 0, 2000, 1000),
@@ -177,7 +178,7 @@ def init_db():
         ('2855', 'Waheed', 0, 0, 0, 0, 0, 1000, 1000, 1000, 1000),
         ('2856', 'M Javed', 1000, 1000, 0, 1000, 1000, 1000, 1000, 2000, 1000),
         ('2858', 'Naveed', 1000, 1000, 0, 0, 0, 0, 0, 6000, 1000),
-        ('2861', 'Soban Shabbir', 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
+        ('2861', 'M Aslam', 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
         ('2867', 'Husnain Raza', 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
         ('2868', 'Kamran', 0, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
         ('2873', 'Naeem', 1000, 1000, 1000, 1000, 1000, 1000, 0, 2000, 1000),
@@ -187,7 +188,7 @@ def init_db():
         ('2882', 'Yasin', 1000, 0, 0, 0, 0, 0, 0, 0, 0),
         ('2888', 'Malik Mohsin', 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
         ('2894', 'Irfan Ul Haq', 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
-        ('2898', 'Soban Shabbir', 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
+        ('2898', 'Soban Shabbir', 1000, 1000, 1000, 1000, 1000, 0, 1000, 2000, 1000),
         ('2902', 'Khobaib', 0, 0, 0, 1000, 1000, 1000, 1000, 1000, 1000),
         ('2906', 'Mohsin', 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
         ('2907', 'Ali Hassan', 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000),
