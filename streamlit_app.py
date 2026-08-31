@@ -105,9 +105,9 @@ def get_base64_image(image_path):
             return base64.b64encode(img_file.read()).decode()
     return None
 
-# 3. Database Initialization & Automated Excel Data Migration
+# 3. Database Initialization & Data Migration
 DB_FILE = "welfare_system.db"
-EXCEL_FILE = "old record database.xlsx"
+EXCEL_FILE = "data record.xlsx"
 
 def get_connection():
     return sqlite3.connect(DB_FILE)
@@ -117,56 +117,20 @@ def migrate_excel_data():
         return
 
     try:
-        df_raw = pd.read_excel(EXCEL_FILE, sheet_name='Sheet1 (2)')
-        df_raw.columns = df_raw.iloc[0].values
-        df_members = df_raw[1:169].reset_index(drop=True)
-
-        df_members['Belt #'] = df_members['Belt #'].astype(str).str.strip()
-        df_members['Name '] = df_members['Name '].astype(str).str.strip()
-        df_members['Ph. #'] = df_members['Ph. #'].astype(str).str.strip().replace('nan', '')
-
-        clean_members = df_members[
-            df_members['Belt #'].notna() & 
-            (df_members['Belt #'] != 'nan') & 
-            (df_members['Name '] != 'TOTAL')
-        ].copy()
-
+        df_excel = pd.read_excel(EXCEL_FILE, sheet_name='Sheet1')
+        df_excel.columns = df_excel.columns.str.strip()
+        
         conn = get_connection()
         c = conn.cursor()
 
-        # Insert members
-        for _, row in clean_members.iterrows():
-            belt_no = row['Belt #']
-            name = row['Name ']
-            phone = row['Ph. #'] if row['Ph. #'] else 'N/A'
+        # Insert members from data record.xlsx
+        for _, row in df_excel.iterrows():
+            belt_no = str(row['Belt #']).strip()
+            name = str(row['Name']).strip()
             c.execute("""
                 INSERT OR IGNORE INTO members (belt_no, name, father_name, cnic, mobile, join_date)
                 VALUES (?, ?, ?, ?, ?, ?)
-            """, (belt_no, name, 'N/A', f"CNIC-{belt_no}", phone, "2025-12-01"))
-
-        # Map monthly columns to dates
-        month_map = {
-            'December ': '2025-12',
-            'January ': '2026-01',
-            'February': '2026-02',
-            'March': '2026-03',
-            'April': '2026-04',
-            'May': '2026-05',
-            'June': '2026-06',
-            'JULY': '2026-07',
-            'AUG': '2026-08'
-        }
-
-        # Insert monthly payment logs
-        for _, row in clean_members.iterrows():
-            belt_no = row['Belt #']
-            for col_name, month_yr in month_map.items():
-                val = pd.to_numeric(row[col_name], errors='coerce')
-                if pd.notna(val) and val > 0:
-                    c.execute("""
-                        INSERT INTO payments (belt_no, amount, payment_date, month_year)
-                        VALUES (?, ?, ?, ?)
-                    """, (belt_no, float(val), f"{month_yr}-01", month_yr))
+            """, (belt_no, name, 'N/A', f"CNIC-{belt_no}", 'N/A', "2025-12-01"))
 
         conn.commit()
         conn.close()
@@ -213,15 +177,11 @@ def init_db():
             ("admin", "admin123", "System Administrator", "Admin", "Active")
         )
     
-    # Check if members table is empty, then trigger automatic Excel migration
-    c.execute("SELECT COUNT(*) FROM members")
-    if c.fetchone()[0] == 0:
-        conn.commit()
-        conn.close()
-        migrate_excel_data()
-    else:
-        conn.commit()
-        conn.close()
+    conn.commit()
+    conn.close()
+    
+    # Trigger auto-migration from excel file if present
+    migrate_excel_data()
 
 init_db()
 
@@ -315,6 +275,7 @@ st.sidebar.markdown("---")
 
 nav_options = [
     "🏠 Home Dashboard", 
+    "📋 Members Directory",
     "👤 Register New Member", 
     "💳 Record Monthly Payment", 
     "📊 Paid Monthly Report", 
@@ -376,7 +337,44 @@ if menu == "🏠 Home Dashboard":
     m4.metric(f"Pending Defaulters ({current_month_str})", f"{defaulters_count} Wardens")
 
     st.markdown("<br>", unsafe_allow_html=True)
-    st.success("✅ **Excel Records Loaded:** All historical records from `old record database.xlsx` have been imported into the active database!")
+    st.success("✅ **Excel Records Synchronized:** Member details imported from `data record.xlsx` into active database!")
+
+# --- MEMBERS DIRECTORY ---
+elif menu == "📋 Members Directory":
+    st.subheader("📋 All Registered Warden Members Directory")
+
+    conn = get_connection()
+    query = """
+        SELECT 
+            m.belt_no AS 'Belt No',
+            m.name AS 'Full Name',
+            m.father_name AS "Father's Name",
+            m.mobile AS 'Mobile No',
+            m.join_date AS 'Join Date',
+            COALESCE(SUM(p.amount), 0.0) AS 'Total Contribution (Rs.)'
+        FROM members m
+        LEFT JOIN payments p ON m.belt_no = p.belt_no
+        GROUP BY m.belt_no, m.name, m.father_name, m.mobile, m.join_date
+        ORDER BY m.name ASC
+    """
+    df_all_members = pd.read_sql_query(query, conn)
+    conn.close()
+
+    if not df_all_members.empty:
+        search_term = st.text_input("🔍 Search by Name or Belt Number", "")
+        if search_term.strip():
+            df_all_members = df_all_members[
+                df_all_members['Full Name'].str.contains(search_term, case=False, na=False) |
+                df_all_members['Belt No'].str.contains(search_term, case=False, na=False)
+            ]
+
+        st.dataframe(df_all_members, use_container_width=True)
+        st.caption(f"Showing **{len(df_all_members)}** warden members.")
+
+        csv = df_all_members.to_csv(index=False).encode('utf-8')
+        st.download_button("📥 Export Members List (CSV)", csv, "All_Warden_Members.csv", "text/csv")
+    else:
+        st.warning("No registered members found in database.")
 
 # --- REGISTER MEMBER ---
 elif menu == "👤 Register New Member":
