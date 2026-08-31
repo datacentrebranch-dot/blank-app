@@ -105,7 +105,7 @@ def get_base64_image(image_path):
             return base64.b64encode(img_file.read()).decode()
     return None
 
-# Database Connection Helper (Must be defined before init_db)
+# Database Connection Helper
 DB_FILE = "welfare_system.db"
 
 def get_connection():
@@ -146,7 +146,6 @@ def init_db():
         )
     ''')
     
-    # Ensure default admin exists
     c.execute("SELECT COUNT(*) FROM users")
     if c.fetchone()[0] == 0:
         c.execute(
@@ -154,7 +153,6 @@ def init_db():
             ("admin", "admin123", "System Administrator", "Admin", "Active")
         )
 
-    # Complete list of 170 warden members
     initial_members = [
         ("2751", "Fazal Ur Rehman"), ("2758", "Aas Muhammad"), ("2763", "Umar"),
         ("2768", "Tanveer Ahmad"), ("2771", "Salman Khan"), ("2783", "Ashraf"),
@@ -224,10 +222,9 @@ def init_db():
     conn.commit()
     conn.close()
 
-# Run DB Initialization
 init_db()
 
-# Data Helper Functions
+# Data Helpers
 def get_members():
     conn = get_connection()
     df = pd.read_sql_query("SELECT * FROM members ORDER BY name ASC", conn)
@@ -319,6 +316,7 @@ st.sidebar.markdown("---")
 nav_options = [
     "🏠 Home Dashboard", 
     "📋 Members Directory",
+    "✏️ Edit Member Profile",
     "👤 Register New Member", 
     "💳 Record Monthly Payment", 
     "📊 Paid Monthly Report", 
@@ -332,7 +330,6 @@ if st.session_state.user_role == "Admin":
 
 menu = st.sidebar.radio("Navigation Menu", nav_options)
 
-# Bottom Logout Button
 bottom_container = st.sidebar.container()
 with bottom_container:
     st.sidebar.markdown("<br><br>", unsafe_allow_html=True)
@@ -343,7 +340,7 @@ with bottom_container:
         st.session_state.full_name = ""
         st.rerun()
 
-# 6. Official Header
+# 6. Header
 logo2_base64 = get_base64_image("logo2.png") or get_base64_image("logo.png")
 logo_html = f'<img src="data:image/png;base64,{logo2_base64}" style="height: 120px; margin-bottom: 15px; display: block; margin-left: auto; margin-right: auto;">' if logo2_base64 else ''
 
@@ -356,7 +353,7 @@ st.markdown(f"""
     </div>
 """, unsafe_allow_html=True)
 
-# 7. Page Routing
+# 7. Routing
 
 # --- HOME DASHBOARD ---
 if menu == "🏠 Home Dashboard":
@@ -380,7 +377,7 @@ if menu == "🏠 Home Dashboard":
     m4.metric(f"Pending Defaulters ({current_month_str})", f"{defaulters_count} Wardens")
 
     st.markdown("<br>", unsafe_allow_html=True)
-    st.success("✅ **Database Initialized:** All 170 member records loaded into system database!")
+    st.success("✅ **Database Operational:** All member records ready for updating and processing.")
 
 # --- MEMBERS DIRECTORY ---
 elif menu == "📋 Members Directory":
@@ -392,12 +389,13 @@ elif menu == "📋 Members Directory":
             m.belt_no AS 'Belt No',
             m.name AS 'Full Name',
             m.father_name AS "Father's Name",
+            m.cnic AS 'CNIC Number',
             m.mobile AS 'Mobile No',
             m.join_date AS 'Join Date',
             COALESCE(SUM(p.amount), 0.0) AS 'Total Contribution (Rs.)'
         FROM members m
         LEFT JOIN payments p ON m.belt_no = p.belt_no
-        GROUP BY m.belt_no, m.name, m.father_name, m.mobile, m.join_date
+        GROUP BY m.belt_no, m.name, m.father_name, m.cnic, m.mobile, m.join_date
         ORDER BY m.name ASC
     """
     df_all_members = pd.read_sql_query(query, conn)
@@ -418,6 +416,70 @@ elif menu == "📋 Members Directory":
         st.download_button("📥 Export Members List (CSV)", csv, "All_Warden_Members.csv", "text/csv")
     else:
         st.warning("No registered members found in database.")
+
+# --- EDIT MEMBER PROFILE ---
+elif menu == "✏️ Edit Member Profile":
+    st.subheader("✏️ Edit Warden Profile Details")
+
+    members_df = get_members()
+    if members_df.empty:
+        st.warning("No members available to edit.")
+    else:
+        member_options = {f"{row['name']} (Belt No: {row['belt_no']})": row['belt_no'] for _, row in members_df.iterrows()}
+        selected_display = st.selectbox("Select Warden to Edit", list(member_options.keys()))
+        selected_belt_no = member_options[selected_display]
+
+        conn = get_connection()
+        c = conn.cursor()
+        c.execute("SELECT belt_no, name, father_name, cnic, mobile, join_date FROM members WHERE belt_no = ?", (selected_belt_no,))
+        current_data = c.fetchone()
+        conn.close()
+
+        if current_data:
+            c_belt, c_name, c_father, c_cnic, c_mobile, c_date = current_data
+
+            try:
+                parsed_date = datetime.strptime(str(c_date), "%Y-%m-%d").date()
+            except (ValueError, TypeError):
+                parsed_date = datetime.today().date()
+
+            with st.form("edit_member_form"):
+                st.info(f"Editing Warden Record for **Belt No: {c_belt}**")
+                
+                col_x, col_y = st.columns(2)
+                with col_x:
+                    edit_name = st.text_input("Full Name *", value=c_name)
+                    edit_father = st.text_input("Father's Name", value=c_father if c_father != 'N/A' else '')
+                    edit_belt = st.text_input("Belt Number (Unique Key)", value=c_belt, disabled=True)
+                with col_y:
+                    edit_cnic = st.text_input("CNIC Number", value=c_cnic if c_cnic != f"CNIC-{c_belt}" else '')
+                    edit_mobile = st.text_input("Mobile Number", value=c_mobile if c_mobile != 'N/A' else '')
+                    edit_join_date = st.date_input("Join Date", value=parsed_date)
+
+                save_changes = st.form_submit_button("💾 Save Changes")
+
+            if save_changes:
+                if not edit_name.strip():
+                    st.error("Name field cannot be left blank.")
+                else:
+                    conn = get_connection()
+                    c = conn.cursor()
+                    c.execute("""
+                        UPDATE members
+                        SET name = ?, father_name = ?, cnic = ?, mobile = ?, join_date = ?
+                        WHERE belt_no = ?
+                    """, (
+                        edit_name.strip(),
+                        edit_father.strip() or 'N/A',
+                        edit_cnic.strip() or f"CNIC-{selected_belt_no}",
+                        edit_mobile.strip() or 'N/A',
+                        str(edit_join_date),
+                        selected_belt_no
+                    ))
+                    conn.commit()
+                    conn.close()
+                    st.success(f"Member details for **{edit_name}** (Belt No: {selected_belt_no}) successfully updated!")
+                    st.rerun()
 
 # --- REGISTER MEMBER ---
 elif menu == "👤 Register New Member":
@@ -446,7 +508,7 @@ elif menu == "👤 Register New Member":
                 c = conn.cursor()
                 c.execute(
                     "INSERT INTO members (belt_no, name, father_name, cnic, mobile, join_date) VALUES (?, ?, ?, ?, ?, ?)",
-                    (belt_no.strip(), name.strip(), father_name.strip() or 'N/A', cnic.strip() or 'N/A', mobile.strip() or 'N/A', str(submitted_date))
+                    (belt_no.strip(), name.strip(), father_name.strip() or 'N/A', cnic.strip() or f"CNIC-{belt_no.strip()}", mobile.strip() or 'N/A', str(submitted_date))
                 )
                 month_year = submitted_date.strftime("%Y-%m")
                 c.execute(
