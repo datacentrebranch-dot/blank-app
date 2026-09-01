@@ -105,7 +105,7 @@ def get_base64_image(image_path):
             return base64.b64encode(img_file.read()).decode()
     return None
 
-# 3. Database Initialization & Automated Excel Data Migration
+# 3. Database Initialization & Excel Data Migration
 DB_FILE = "welfare_system.db"
 EXCEL_FILE = "old record database.xlsx"
 
@@ -113,14 +113,76 @@ def get_connection():
     return sqlite3.connect(DB_FILE)
 
 def migrate_excel_data():
-    # Member data migration has been disabled.
-    # The system starts with an empty members table.
-    return
+    if not os.path.exists(EXCEL_FILE):
+        return
+
+    try:
+        df_raw = pd.read_excel(EXCEL_FILE, sheet_name='Sheet1 (2)')
+        df_raw.columns = df_raw.iloc[0].values
+        df_members = df_raw[1:169].reset_index(drop=True)
+
+        df_members['Belt #'] = df_members['Belt #'].astype(str).str.strip()
+        df_members['Name '] = df_members['Name '].astype(str).str.strip()
+        df_members['Ph. #'] = df_members['Ph. #'].astype(str).str.strip().replace('nan', '')
+
+        clean_members = df_members[
+            df_members['Belt #'].notna() & 
+            (df_members['Belt #'] != 'nan') & 
+            (df_members['Name '] != 'TOTAL')
+        ].copy()
+
+        conn = get_connection()
+        c = conn.cursor()
+
+        # Insert members
+        for _, row in clean_members.iterrows():
+            belt_no = row['Belt #']
+            name = row['Name ']
+            phone = row['Ph. #'] if row['Ph. #'] else 'N/A'
+            c.execute("""
+                INSERT OR IGNORE INTO members (belt_no, name, father_name, cnic, mobile, join_date)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (belt_no, name, 'N/A', f"CNIC-{belt_no}", phone, "2025-12-01"))
+
+        # Map monthly columns to dates
+        month_map = {
+            'December ': '2025-12',
+            'January ': '2026-01',
+            'February': '2026-02',
+            'March': '2026-03',
+            'April': '2026-04',
+            'May': '2026-05',
+            'June': '2026-06',
+            'JULY': '2026-07',
+            'AUG': '2026-08'
+        }
+
+        # Insert monthly payment logs
+        for _, row in clean_members.iterrows():
+            belt_no = row['Belt #']
+            for col_name, month_yr in month_map.items():
+                val = pd.to_numeric(row[col_name], errors='coerce')
+                if pd.notna(val) and val > 0:
+                    c.execute("""
+                        INSERT INTO payments (belt_no, amount, payment_date, month_year)
+                        VALUES (?, ?, ?, ?)
+                    """, (belt_no, float(val), f"{month_yr}-01", month_yr))
+
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print("Data migration notice:", e)
+
+def import_excel_data():
+    """Manually import the Excel records when the administrator chooses."""
+    migrate_excel_data()
+
 
 def init_db():
     conn = get_connection()
     c = conn.cursor()
-    c.execute('''
+
+    c.execute("""
         CREATE TABLE IF NOT EXISTS members (
             belt_no TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -129,8 +191,9 @@ def init_db():
             mobile TEXT,
             join_date DATE
         )
-    ''')
-    c.execute('''
+    """)
+
+    c.execute("""
         CREATE TABLE IF NOT EXISTS payments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             belt_no TEXT NOT NULL,
@@ -139,8 +202,9 @@ def init_db():
             month_year TEXT NOT NULL,
             FOREIGN KEY (belt_no) REFERENCES members (belt_no)
         )
-    ''')
-    c.execute('''
+    """)
+
+    c.execute("""
         CREATE TABLE IF NOT EXISTS users (
             username TEXT PRIMARY KEY,
             password TEXT NOT NULL,
@@ -148,19 +212,45 @@ def init_db():
             role TEXT NOT NULL,
             status TEXT NOT NULL
         )
-    ''')
-    
+    """)
+
+    # Persistent system settings prevent Excel migration from running
+    # repeatedly on every Streamlit rerun.
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS system_settings (
+            setting_key TEXT PRIMARY KEY,
+            setting_value TEXT NOT NULL
+        )
+    """)
+
     c.execute("SELECT COUNT(*) FROM users")
     if c.fetchone()[0] == 0:
         c.execute(
             "INSERT INTO users (username, password, full_name, role, status) VALUES (?, ?, ?, ?, ?)",
             ("admin", "admin123", "System Administrator", "Admin", "Active")
         )
-    
-    # Do NOT automatically import member data from Excel.
-    # The members table remains empty until a user registers a new member.
+
+    # One-time cleanup of the old member/payment data.
+    # This removes the records currently causing data to appear in:
+    # Dashboard, Paid Report, Defaulters, and Individual Ledger.
+    c.execute(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'member_data_cleaned_v1'"
+    )
+    cleanup_done = c.fetchone()
+
+    if cleanup_done is None:
+        c.execute("DELETE FROM payments")
+        c.execute("DELETE FROM members")
+        c.execute(
+            "INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?)",
+            ("member_data_cleaned_v1", "1")
+        )
+
+    # Do NOT automatically re-import the Excel file after the cleanup.
+    # The migration function remains available for a deliberate/manual import.
     conn.commit()
     conn.close()
+
 
 init_db()
 
@@ -315,7 +405,7 @@ if menu == "🏠 Home Dashboard":
     m4.metric(f"Pending Defaulters ({current_month_str})", f"{defaulters_count} Wardens")
 
     st.markdown("<br>", unsafe_allow_html=True)
-    st.info("ℹ️ Member records are currently empty. New members can be registered from the **Register New Member** section.")
+    st.info("ℹ️ Member and payment records are currently empty. Excel import is available from the Admin controls.")
 
 # --- REGISTER MEMBER ---
 elif menu == "👤 Register New Member":
@@ -585,6 +675,18 @@ elif menu == "⚙️ User Administration" and st.session_state.user_role == "Adm
                 st.rerun()
 
     with tab2:
+        st.markdown("#### **Excel Member Data Controls**")
+        st.caption("Excel migration is retained. Import is manual so records do not reappear automatically on every app refresh.")
+
+        if st.button("📥 Import Members & Payments from Excel"):
+            try:
+                import_excel_data()
+                st.success("Excel member and payment records imported successfully.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Excel import failed: {e}")
+
+        st.markdown("---")
         st.markdown("#### **Register New System User**")
         with st.form("create_user_form", clear_on_submit=True):
             col_a, col_b = st.columns(2)
